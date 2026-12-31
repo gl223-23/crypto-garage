@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<title>Крипто Гараж</title>
+<meta name="claude:search" content="Игровой симулятор майнинга на русском языке: покупаешь фермы, копишь виртуальные монеты и продаёшь их на бирже. Прототип мини-игры для Telegram в духе idle-тайкуна.">
+<style>
+/* одна колонка, нижнее меню */
+:root{--bg:#eef1ec;--card:#fff;--fg:#17201b;--mute:#66736b;--line:#d5ddd6;--acc:#0b7a53;--on:#fff;--warn:#b4530a}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1512;--card:#18211c;--fg:#e8f0ea;--mute:#8fa096;--line:#2a372f;--acc:#3ddc97;--on:#062a1b;--warn:#ffb14e;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1512;--card:#18211c;--fg:#e8f0ea;--mute:#8fa096;--line:#2a372f;--acc:#3ddc97;--on:#062a1b;--warn:#ffb14e;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,sans-serif}
+main{max-width:460px;margin:auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px 90px;display:grid;gap:12px}
+h1{margin:0;font-size:18px}h2{margin:4px 0 0;font-size:16px}
+.num{font-variant-numeric:tabular-nums}
+.big{font:700 32px ui-monospace,monospace;color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:8px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.row>div{min-width:0}
+small{color:var(--mute);display:block}
+.warn{color:var(--warn)}
+button{font:600 14px system-ui,sans-serif;border:0;border-radius:8px;padding:10px 14px;background:var(--acc);color:var(--on);cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button.ghost{background:none;border:1px solid var(--line);color:var(--fg)}
+button:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px))}
+nav button{flex:1;background:none;color:var(--mute)}nav button[aria-current=true]{color:var(--acc)}
+body{margin:0}
+</style>
+</head>
+<body>
+<main>
+ <header class="card"><h1>Крипто Гараж</h1><div class="big num" id="bal"></div><small id="sum"></small><small id="msg" role="status"></small></header>
+ <div id="view" style="display:grid;gap:12px"></div>
+</main>
+<nav id="nav"></nav>
+<script>
+const tg=window.Telegram&&Telegram.WebApp;
+if(tg){tg.ready();tg.expand();if(tg.initData)document.documentElement.dataset.theme=tg.colorScheme}
+const RIGS=[{n:'Старый ноутбук',p:8000,inc:8,w:120},{n:'Риг «Новичок»',p:30000,inc:40,w:500},{n:'Риг на 6 карт',p:120000,inc:180,w:1800},{n:'ASIC-монстр',p:500000,inc:850,w:7000}];
+const COINS=[{n:'GarCoin',base:1000,v:.03},{n:'BitBolt',base:50000,v:.08},{n:'Lucky',base:6,v:.2}];
+const ROOMS=[{n:'Гараж',slots:3,p:0},{n:'Подвал',slots:6,p:200000},{n:'Ангар',slots:12,p:1500000}];
+const ACH=[{id:'first',n:'Первый риг',d:'Купите ферму',r:5000,ok:s=>s.rigs.length>0},{id:'full',n:'Мест нет',d:'Заполните все слоты',r:25000,ok:s=>s.rigs.length>=ROOMS[s.room].slots},{id:'move',n:'Новоселье',d:'Переедьте в помещение побольше',r:40000,ok:s=>s.room>0},{id:'mil',n:'Миллионер',d:'Накопите 1 000 000 ₽',r:100000,ok:s=>s.money>=1e6}];
+const WEAR=1/12, KWH=.004, KEY='garage-v1';
+const fresh=()=>({money:40000,rigs:[],room:0,coin:0,wallet:[0,0,0],rate:COINS.map(c=>c.base),bill:0,got:[],daily:0,t:Date.now()});
+let S=fresh(),tab='farm',confirmReset=false;
+try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.rigs)S=x}catch(e){}
+const rub=n=>Math.floor(n).toLocaleString('ru-RU')+' ₽';
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const say=t=>msg.textContent=t;
+const power=()=>S.bill<5000;
+function mine(dt){
+ if(!power())return 0;
+ let got=0;
+ for(const r of S.rigs){
+  const k=RIGS[r.k],t=Math.min(dt,r.hp/WEAR);
+  if(t<=0)continue;
+  S.wallet[S.coin]+=k.inc*t/COINS[S.coin].base;got+=k.inc*t*S.rate[S.coin]/COINS[S.coin].base;
+  S.bill+=k.w*KWH*t;r.hp=Math.max(0,r.hp-WEAR*t);
+ }
+ return got;
+}
+const repairCost=r=>Math.ceil(RIGS[r.k].p*.1*(100-r.hp)/100);
+const walletSum=()=>S.wallet.reduce((a,v,i)=>a+v*S.rate[i],0);
+const btn=(a,label,off,ghost)=>`<button data-a="${a}" ${off?'disabled':''} class="${ghost?'ghost':''}">${label}</button>`;
+const line=(title,sub,action)=>`<div class="row"><div><b>${title}</b><small>${sub}</small></div>${action}</div>`;
+const views={
+ farm(){const room=ROOMS[S.room];return `<div class="card">${line('Счёт за свет',`<span id="bill"></span> · при 5 000 ₽ отключат`,btn('pay','Оплатить'))}</div>
+ <h2>${room.n}: ${S.rigs.length} из ${room.slots}</h2>`+(S.rigs.map((r,i)=>`<div class="card">${line(RIGS[r.k].n,`<span id="st${i}"></span>`,btn('fix:'+i,'Ремонт',false,true))}<div class="bar"><i id="hp${i}"></i></div></div>`).join('')||`<div class="card">Ферм пока нет. Купите первую в магазине.${btn('tab:shop','Открыть магазин')}</div>`)},
+ shop(){return '<h2>Фермы</h2>'+RIGS.map((k,i)=>`<div class="card">${line(k.n,`+${k.inc} ₽/с · ${k.w} Вт`,btn('buy:'+i,rub(k.p)))}</div>`).join('')+'<h2>Помещения</h2>'+ROOMS.map((r,i)=>i?`<div class="card">${line(r.n,`${r.slots} мест`,i<=S.room?'<small>Куплено</small>':btn('room:'+i,rub(r.p),i!==S.room+1))}</div>`:'').join('')},
+ market(){return '<h2>Что майнить и продавать</h2>'+COINS.map((c,i)=>`<div class="card">${line(c.n,`Курс <span id="rt${i}"></span><br>У вас <span id="wl${i}"></span>`,btn('sell:'+i,'Продать'))}${btn('coin:'+i,S.coin===i?'Сейчас майнится':'Майнить эту',S.coin===i,true)}</div>`).join('')},
+ more(){return `<div class="card">${line('Ежедневный бонус','10 000 ₽ раз в сутки',btn('daily','Забрать',Date.now()-S.daily<864e5))}</div><h2>Достижения</h2>`+ACH.map(a=>`<div class="card">${line(a.n,`${a.d} · +${rub(a.r)}`,`<small>${S.got.includes(a.id)?'Получено':'В процессе'}</small>`)}</div>`).join('')+btn('reset',confirmReset?'Точно сбросить прогресс?':'Начать заново',false,true)+'<small>Все деньги и монеты в игре виртуальные и не имеют реальной ценности.</small>'}
+};
+function live(){
+ const set=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=v};
+ set('bal',rub(S.money));
+ const inc=power()?S.rigs.reduce((a,r)=>a+(r.hp>0?RIGS[r.k].inc:0),0)*S.rate[S.coin]/COINS[S.coin].base:0;
+ set('sum',`Доход ${inc.toFixed(1)} ₽/с · в монетах ${rub(walletSum())}`);
+ set('bill',rub(Math.ceil(S.bill)));
+ S.rigs.forEach((r,i)=>{set('st'+i,(!power()?'Нет света':r.hp<=0?'Сломана':'Работает')+` · износ ${Math.floor(100-r.hp)}% · ремонт ${rub(repairCost(r))}`);const b=document.getElementById('hp'+i);if(b)b.style.width=r.hp+'%'});
+ COINS.forEach((c,i)=>{set('rt'+i,S.rate[i].toFixed(2)+' ₽');set('wl'+i,S.wallet[i].toFixed(5)+' ≈ '+rub(S.wallet[i]*S.rate[i]))});
+}
+function award(){let n=false;for(const a of ACH)if(!S.got.includes(a.id)&&a.ok(S)){S.got.push(a.id);S.money+=a.r;say(`Достижение «${a.n}»: +${rub(a.r)}`);n=true}return n}
+function render(){
+ view.innerHTML=views[tab]();
+ nav.innerHTML=[['farm','Фермы'],['shop','Магазин'],['market','Биржа'],['more','Ещё']].map(([k,n])=>`<button data-a="tab:${k}" aria-current="${k===tab}">${n}</button>`).join('');
+ live();
+}
+function pay(cost){if(S.money<cost){say(`Не хватает ${rub(Math.ceil(cost-S.money))}. Продайте монеты на бирже.`);return false}S.money-=cost;return true}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-a]');if(!b)return;
+ const [a,v]=b.dataset.a.split(':'),i=+v;say('');
+ if(a!=='reset')confirmReset=false;
+ if(a==='tab')tab=v;
+ if(a==='buy'){if(S.rigs.length>=ROOMS[S.room].slots)say('Нет свободных мест. Купите помещение побольше.');else if(pay(RIGS[i].p)){S.rigs.push({k:i,hp:100});say('Ферма куплена и уже майнит.')}}
+ if(a==='room'&&i===S.room+1&&pay(ROOMS[i].p))S.room=i;
+ if(a==='fix'&&pay(repairCost(S.rigs[i])))S.rigs[i].hp=100;
+ if(a==='pay'){const x=Math.min(S.money,S.bill);S.money-=x;S.bill-=x;say(x?`Оплачено ${rub(x)}`:'Платить нечем или нечего.')}
+ if(a==='sell'){const x=S.wallet[i]*S.rate[i];S.money+=x;S.wallet[i]=0;say(`Продано на ${rub(x)}`)}
+ if(a==='coin')S.coin=i;
+ if(a==='daily'&&Date.now()-S.daily>=864e5){S.money+=10000;S.daily=Date.now()}
+ if(a==='reset'){if(confirmReset){S=fresh();confirmReset=false;tab='farm'}else confirmReset=true}
+ award();save();render();
+});
+function step(){
+ const now=Date.now(),dt=Math.min(Math.max(0,(now-S.t)/1000),28800);S.t=now;
+ const got=mine(dt);if(dt>60&&got)say(`Пока вас не было, фермы добыли монет на ${rub(got)}`);
+ if(award())render();else live();save();
+}
+let ticks=0;
+setInterval(()=>{if(++ticks%5===0)S.rate=S.rate.map((r,i)=>{const c=COINS[i];return Math.max(c.base*.4,Math.min(c.base*2,r*(1+(Math.random()-.5)*c.v)+(c.base-r)*.03))});step()},1000);
+render();step();
+</script>
+</body>
+</html>
